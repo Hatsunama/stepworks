@@ -1,6 +1,26 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Component, type ReactNode, lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Library } from '@/ui/Library'
-import { Stage } from '@/ui/Stage'
+
+const Stage = lazy(async () => ({ default: (await import('@/ui/Stage')).Stage }))
+
+class StageBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <main className="grid h-dvh place-content-center gap-4 text-center" data-stage-error>
+        <h1 role="alert">The game couldn’t load.</h1>
+        <button className="underline" onClick={() => window.location.reload()}>Retry</button>
+        <button className="underline" onClick={() => window.location.replace('/')}>Back to Library</button>
+      </main>
+    )
+  }
+}
 
 function readPathname(): string {
   return window.location.pathname
@@ -13,7 +33,12 @@ export function go(to: string): void {
 
 function playIdFromPath(pathname: string): string | null {
   const match = /^\/play\/([^/]+)\/?$/.exec(pathname)
-  return match ? decodeURIComponent(match[1]) : null
+  if (!match) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return ''
+  }
 }
 
 export default function App() {
@@ -34,7 +59,13 @@ export default function App() {
   }, [])
 
   if (playId !== null) {
-    return <Stage gameId={playId} onBack={onBack} />
+    return (
+      <StageBoundary key={playId}>
+        <Suspense fallback={<div className="grid h-dvh place-items-center" role="status">Loading game…</div>}>
+          <Stage gameId={playId} onBack={onBack} />
+        </Suspense>
+      </StageBoundary>
+    )
   }
 
   return <Library onPlay={onPlay} />

@@ -2,7 +2,7 @@ import type { MotionField } from "../engine/motion.ts";
 import type { Synth } from "../engine/audio.ts";
 
 export type Surface = "floor" | "wall" | "table";
-export type Group = "mechanic" | "slime" | "original";
+export type Group = "mechanic" | "slime" | "original" | "sports";
 
 export interface GameMeta {
   id: string;

@@ -1,6 +1,8 @@
 // Trails / Grow and Fall / Particles Appear / Particle Image
+import type { TrailPoint } from "../engine/motion.ts";
 import type { Game, GameMeta } from "./types.ts";
-import { palette, fillBg, disc, clamp, mulberry32 } from "../engine/draw.ts";
+import { palette, disc, mulberry32 } from "../engine/draw.ts";
+import { cometField, paintComet, paintSigil, paintSparks, paintSprouts, sigilField, sparkField, sproutField } from "../art/particles.ts";
 
 interface Ant {
   x: number;
@@ -27,6 +29,7 @@ interface Spark {
 }
 
 interface SigilDot {
+  homeColor: string;
   x: number;
   y: number;
   homeX: number;
@@ -45,7 +48,33 @@ const cometMeta: GameMeta = {
   source: "Trails",
 };
 
+function cometOrigin(trail: TrailPoint[], turn: number): TrailPoint {
+  const owners = { pointer: new Map<number, TrailPoint>(), camera: new Map<number, TrailPoint>() };
+  let samples = 0;
+  let sampleTime = Infinity;
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const point = trail[i];
+    if (point.t !== sampleTime) {
+      if (++samples > 3) break;
+      sampleTime = point.t;
+    }
+    const group = owners[point.source ?? "pointer"];
+    if (!group.has(point.id)) group.set(point.id, point);
+  }
+  if (owners.pointer.size + owners.camera.size === 1) {
+    return trail[trail.length - 1 - (turn % 3)];
+  }
+  // Stable ordering keeps the shared emission turn independent of input order.
+  const byId = (a: TrailPoint, b: TrailPoint) => a.id - b.id;
+  const recent = [
+    ...[...owners.pointer.values()].sort(byId),
+    ...[...owners.camera.values()].sort(byId),
+  ];
+  return recent[turn % recent.length];
+}
+
 export function createComet(): Game {
+  const field = cometField();
   let w = 0;
   let h = 0;
   let ants: Ant[] = [];
@@ -69,7 +98,7 @@ export function createComet(): Game {
       const dt = Math.min(frame.dt, 0.05);
       const trail = frame.motion.trail;
       if (trail.length > 2 && Math.random() < dt * 18) {
-        const p = trail[trail.length - 1 - (trailIdx % 3)];
+        const p = cometOrigin(trail, trailIdx);
         trailIdx++;
         const ang = Math.random() * Math.PI * 2;
         ants.push({
@@ -106,19 +135,7 @@ export function createComet(): Game {
       ants = ants.filter((a) => a.life > 0);
     },
     draw(ctx, frame) {
-      fillBg(ctx, w, h, palette.moss);
-      for (const p of frame.motion.trail) {
-        const age = frame.motion.time - p.t;
-        if (age > 3) continue;
-        ctx.globalAlpha = clamp(1 - age / 3, 0, 1) * 0.5;
-        disc(ctx, p.x, p.y, 2, palette.bile);
-      }
-      ctx.globalAlpha = 1;
-      for (const a of ants) {
-        ctx.globalAlpha = clamp(a.life / 2.5, 0, 1);
-        disc(ctx, a.x, a.y, 3, palette.copper);
-      }
-      ctx.globalAlpha = 1;
+      paintComet(ctx, { w, h }, field, ants, frame.motion.trail, frame.motion.time, frame.motion.blobs);
     },
     hud() {
       return `ants ${ants.length}`;
@@ -137,6 +154,7 @@ const sproutMeta: GameMeta = {
 };
 
 export function createSprout(): Game {
+  const field = sproutField();
   let w = 0;
   let h = 0;
   let sprouts: Sprout[] = [];
@@ -177,19 +195,8 @@ export function createSprout(): Game {
       }
       sprouts = sprouts.filter((s) => s.life > 0);
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.ink);
-      for (const s of sprouts) {
-        const col = s.rise ? palette.slime : palette.bruise;
-        ctx.globalAlpha = clamp(s.life / 3, 0, 1);
-        disc(ctx, s.x, s.y, 4, col);
-        ctx.strokeStyle = palette.bile;
-        ctx.beginPath();
-        ctx.moveTo(s.x, s.y);
-        ctx.lineTo(s.x, s.y - 10 * (s.rise ? 1 : -1));
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
+    draw(ctx, frame) {
+      paintSprouts(ctx, { w, h }, field, sprouts, frame.motion.blobs);
     },
     hud() {
       return `sprouts ${sprouts.length}`;
@@ -208,6 +215,7 @@ const sparkMeta: GameMeta = {
 };
 
 export function createSpark(): Game {
+  const field = sparkField();
   let w = 0;
   let h = 0;
   let sparks: Spark[] = [];
@@ -244,14 +252,8 @@ export function createSpark(): Game {
       if (sparks.length > 400) sparks = sparks.slice(-400);
       sparks = sparks.filter((s) => s.life > 0);
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.soot);
-      for (const s of sparks) {
-        const tw = 0.5 + Math.sin(s.phase) * 0.5;
-        ctx.globalAlpha = tw * clamp(s.life / 2, 0, 1);
-        disc(ctx, s.x, s.y, 2 + tw * 3, palette.bile);
-      }
-      ctx.globalAlpha = 1;
+    draw(ctx, frame) {
+      paintSparks(ctx, { w, h }, field, sparks, frame.motion.blobs);
     },
     hud() {
       return `sparks ${sparks.length}`;
@@ -270,44 +272,72 @@ const sigilMeta: GameMeta = {
 };
 
 export function createSigil(): Game {
+  const field = sigilField();
   let w = 0;
   let h = 0;
   let dots: SigilDot[] = [];
-  let sampled = false;
 
   function sampleEye(): void {
-    const off = document.createElement("canvas");
-    off.width = w;
-    off.height = h;
-    const oc = off.getContext("2d");
-    if (!oc) return;
-    fillBg(oc, w, h, palette.ink);
+    dots = [];
+    if (w <= 0 || h <= 0) return;
     const ex = w * 0.5;
     const ey = h * 0.45;
-    disc(oc, ex, ey, Math.min(w, h) * 0.22, palette.tooth);
-    disc(oc, ex, ey, Math.min(w, h) * 0.12, palette.pond);
-    disc(oc, ex, ey, Math.min(w, h) * 0.05, palette.blood);
-    const img = oc.getImageData(0, 0, w, h);
-    if (!img) return;
-    dots = [];
+    const size = Math.min(w, h);
+    const outer = size * 0.22;
+    const iris = size * 0.12;
+    const pupil = size * 0.05;
+    let data: ImageData["data"] | undefined;
+    try {
+      const off = document.createElement("canvas");
+      off.width = w;
+      off.height = h;
+      const oc = off.getContext("2d");
+      if (oc) {
+        oc.clearRect(0, 0, w, h);
+        disc(oc, ex, ey, outer, palette.tooth);
+        disc(oc, ex, ey, iris, palette.pond);
+        disc(oc, ex, ey, pupil, palette.blood);
+        data = oc.getImageData?.(0, 0, w, h)?.data;
+      }
+    } catch {
+      // Canvas allocation and readback can both fail. Sample the same discs geometrically.
+    }
+
     const rand = mulberry32(33);
-    const step = 6;
-    for (let y = 0; y < h; y += step) {
-      for (let x = 0; x < w; x += step) {
-        const i = (y * w + x) * 4;
-        if (img.data[i + 3] > 80 && rand() > 0.35) {
-          dots.push({ x, y, homeX: x, homeY: y, vx: 0, vy: 0 });
+    const step = Math.max(6, Math.ceil(size / 180));
+    const startX = data ? 0 : Math.max(0, Math.ceil((ex - outer) / step) * step);
+    const startY = data ? 0 : Math.max(0, Math.ceil((ey - outer) / step) * step);
+    const endX = data ? w : Math.min(w, Math.floor(ex + outer) + 1);
+    const endY = data ? h : Math.min(h, Math.floor(ey + outer) + 1);
+    const outerSq = outer ** 2;
+    const irisSq = iris ** 2;
+    const pupilSq = pupil ** 2;
+    for (let y = startY; y < endY; y += step) {
+      for (let x = startX; x < endX; x += step) {
+        let homeColor: string;
+        if (data) {
+          const i = (y * w + x) * 4;
+          if (!(data[i + 3] > 80 && rand() > 0.35)) continue;
+          homeColor = "#" + [data[i], data[i + 1], data[i + 2]].map(channel => channel.toString(16).padStart(2, "0")).join("");
+        } else {
+          const distanceSq = (x - ex) ** 2 + (y - ey) ** 2;
+          if (distanceSq > outerSq || rand() <= 0.35) continue;
+          homeColor = palette.tooth;
+          if (distanceSq <= irisSq) homeColor = palette.pond;
+          if (distanceSq <= pupilSq) homeColor = palette.blood;
         }
+        dots.push({ x, y, homeX: x, homeY: y, vx: 0, vy: 0, homeColor });
       }
     }
-    sampled = true;
+    // A very small surface may place the whole eye between lattice points.
+    if (!data && dots.length === 0) {
+      dots.push({ x: ex, y: ey, homeX: ex, homeY: ey, vx: 0, vy: 0, homeColor: palette.blood });
+    }
   }
 
   function layout(nw: number, nh: number): void {
     w = nw;
     h = nh;
-    sampled = false;
-    dots = [];
     sampleEye();
   }
 
@@ -320,7 +350,6 @@ export function createSigil(): Game {
     },
     update(frame) {
       const dt = Math.min(frame.dt, 0.05);
-      if (!sampled) sampleEye();
       const k = 12;
       for (const d of dots) {
         for (const b of frame.motion.blobs) {
@@ -340,13 +369,8 @@ export function createSigil(): Game {
         d.y += d.vy * dt;
       }
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.ink);
-      for (const d of dots) {
-        const dist = Math.hypot(d.x - d.homeX, d.y - d.homeY);
-        const col = dist > 12 ? palette.copper : palette.tooth;
-        disc(ctx, d.x, d.y, 2.5, col);
-      }
+    draw(ctx, frame) {
+      paintSigil(ctx, { w, h }, field, dots, frame.motion.blobs);
     },
     hud() {
       return `sigil ${dots.length}`;

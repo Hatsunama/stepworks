@@ -1,8 +1,20 @@
 // Chase / Delayed body / Stroke letters / Tempo / Swapped sides / Held wells
 import type { Game, GameMeta } from "./types.ts";
 import type { Pt } from "../engine/letters.ts";
+import type { MotionBlob, MotionField } from "../engine/motion.ts";
 import { recognize } from "../engine/letters.ts";
-import { palette, fillBg, disc, ring, clamp } from "../engine/draw.ts";
+import { clamp } from "../engine/draw.ts";
+import { echoField, letterField, paintEcho, paintLetters, paintSafe, safeField, type ArtBurst } from "../art/originalsB.ts";
+import { currentField, flockField, gardenField, paintFlock, paintGarden, paintWells } from "../art/originalsBGarden.ts";
+import { reducedMotion } from "../art/originalsBPaint.ts";
+
+function inputKey(input: Pick<MotionBlob, "id" | "source">): string {
+  return (input.source ?? "pointer") + ":" + input.id;
+}
+
+function activeInputs({ blobs, releasedIds }: MotionField): MotionBlob[] {
+  return blobs.filter((blob) => blob.source === "camera" || !releasedIds?.has(blob.id));
+}
 
 // --- Safe Rings ---
 const safeMeta: GameMeta = {
@@ -16,6 +28,10 @@ const safeMeta: GameMeta = {
 };
 
 export function createSafeRings(): Game {
+  const field = safeField();
+  let aim: Pt | null = null;
+  let collection: ArtBurst | null = null;
+  let tag: ArtBurst | null = null;
   let w = 0;
   let h = 0;
   let bx = 0;
@@ -32,6 +48,9 @@ export function createSafeRings(): Game {
     combo = 0;
     score = 0;
     rings = [];
+    aim = null;
+    collection = null;
+    tag = null;
   }
 
   function spawnRing(): void {
@@ -61,6 +80,7 @@ export function createSafeRings(): Game {
           target = b;
         }
       }
+      aim = target;
       if (target) {
         const dx = target.x - bx;
         const dy = target.y - by;
@@ -71,6 +91,7 @@ export function createSafeRings(): Game {
       }
       for (const b of frame.motion.blobs) {
         if (Math.hypot(bx - b.x, by - b.y) < b.radius + 12) {
+          if (combo > 0) tag = { x: bx, y: by, t: frame.time };
           combo = 0;
         }
       }
@@ -85,6 +106,7 @@ export function createSafeRings(): Game {
             got = true;
             combo++;
             score += combo;
+            collection = { x: r.x, y: r.y, t: frame.time };
             frame.audio.pop();
             break;
           }
@@ -94,14 +116,7 @@ export function createSafeRings(): Game {
       rings = nextRings;
     },
     draw(ctx, frame) {
-      fillBg(ctx, w, h, palette.moss);
-      for (const r of rings) {
-        ring(ctx, r.x, r.y, r.r, palette.bile, 3);
-      }
-      disc(ctx, bx, by, 14, palette.blood);
-      for (const b of frame.motion.blobs) {
-        disc(ctx, b.x, b.y, b.radius, palette.bruise);
-      }
+      paintSafe(ctx, { w, h }, field, rings, { x: bx, y: by }, aim, frame.motion.blobs, collection, tag, frame.time);
     },
     hud() {
       return `combo ${combo} · score ${score}`;
@@ -121,6 +136,10 @@ const lateMeta: GameMeta = {
 };
 
 export function createLateSelf(): Game {
+  const field = echoField();
+  let goalBurst: ArtBurst | null = null;
+  let echoContact: ArtBurst | null = null;
+  let touchingEcho = false;
   let w = 0;
   let h = 0;
   let bx = 0;
@@ -129,7 +148,8 @@ export function createLateSelf(): Game {
   let bvy = 0;
   let west = 0;
   let east = 0;
-  let history: { t: number; x: number; y: number }[] = [];
+  let primaryKey: string | null = null;
+  let history: { t: number; position: Pt | null }[] = [];
 
   function layout(nw: number, nh: number): void {
     w = nw;
@@ -140,16 +160,21 @@ export function createLateSelf(): Game {
     bvy = 0;
     west = 0;
     east = 0;
+    primaryKey = null;
     history = [];
+    goalBurst = null;
+    echoContact = null;
+    touchingEcho = false;
   }
 
-  function ghostAt(time: number): { x: number; y: number } | null {
+  function ghostAt(time: number): Pt | null {
     const target = time - 2;
-    let best: { x: number; y: number } | null = null;
-    for (const h0 of history) {
-      if (h0.t <= target) best = h0;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const sample = history[i];
+      if (sample.t - target > 1e-9) continue;
+      return target - sample.t <= 0.05 + 1e-9 ? sample.position : null;
     }
-    return best;
+    return null;
   }
 
   return {
@@ -161,53 +186,65 @@ export function createLateSelf(): Game {
     },
     update(frame) {
       const dt = Math.min(frame.dt, 0.05);
-      let primary: { id: number; x: number; y: number } | null = null;
-      for (const b of frame.motion.blobs) {
-        if (b.id >= 10000) continue;
-        if (!primary || b.id < primary.id) primary = b;
-      }
-      if (primary) history.push({ t: frame.time, x: primary.x, y: primary.y });
-      history = history.filter((h0) => frame.time - h0.t < 4);
+      const active = activeInputs(frame.motion);
+      const primary = active.find((b) => inputKey(b) === primaryKey) ?? active[0];
+      primaryKey = primary ? inputKey(primary) : null;
+      history.push({
+        t: frame.time,
+        position: primary ? { x: primary.x, y: primary.y } : null,
+      });
+      history = history.filter((sample) => frame.time - sample.t < 4);
+      const kickScale = dt * 60;
       const imp = frame.motion.impulse(bx, by);
       if (imp.power > 0.04) {
-        bvx += imp.x * 90;
-        bvy += imp.y * 90;
+        bvx += imp.x * 90 * kickScale;
+        bvy += imp.y * 90 * kickScale;
       }
       const ghost = ghostAt(frame.time);
+      let touch = false;
       if (ghost) {
         const dx = bx - ghost.x;
         const dy = by - ghost.y;
         const d = Math.hypot(dx, dy) || 1;
         if (d < 40) {
-          bvx += (dx / d) * 160;
-          bvy += (dy / d) * 160;
+          touch = true;
+          if (!touchingEcho) echoContact = { x: bx, y: by, t: frame.time };
+          bvx += (dx / d) * 160 * kickScale;
+          bvy += (dy / d) * 160 * kickScale;
         }
       }
+      touchingEcho = touch;
+      const previousX = bx;
+      const previousY = by;
       bx += bvx * dt;
       by += bvy * dt;
-      bvx *= Math.pow(0.99, dt * 60);
-      bvy *= Math.pow(0.99, dt * 60);
-      if (by < 16) {
-        by = 16;
+      const nextY = by;
+      bvx *= Math.pow(0.99, kickScale);
+      bvy *= Math.pow(0.99, kickScale);
+      const top = Math.min(16, h / 2);
+      if (by < top || by > h - top) {
+        by = clamp(by, top, h - top);
         bvy *= -0.7;
       }
-      if (by > h - 16) {
-        by = h - 16;
-        bvy *= -0.7;
-      }
-      if (bx < 20 && Math.abs(by - h * 0.5) < 50) {
-        west++;
-        bx = w * 0.5;
-        by = h * 0.5;
-        bvx = 100;
-        bvy = 0;
-      }
-      if (bx > w - 20 && Math.abs(by - h * 0.5) < 50) {
-        east++;
-        bx = w * 0.5;
-        by = h * 0.5;
-        bvx = -100;
-        bvy = 0;
+
+      const left = Math.min(20, w / 2);
+      if (bx < left || bx > w - left) {
+        const westSide = bx < left;
+        const side = westSide ? left : w - left;
+        const crossing = bx === previousX ? 1 : clamp((side - previousX) / (bx - previousX), 0, 1);
+        const crossingY = clamp(previousY + (nextY - previousY) * crossing, top, h - top);
+        if (Math.abs(crossingY - h / 2) < 50) {
+          goalBurst = { x: side, y: crossingY, t: frame.time };
+          if (westSide) west++;
+          else east++;
+          bx = w / 2;
+          by = h / 2;
+          bvx = westSide ? 100 : -100;
+          bvy = 0;
+        } else {
+          bx = side;
+          bvx = (westSide ? 1 : -1) * Math.abs(bvx) * 0.7;
+        }
       }
       if (west >= 3 || east >= 3) {
         west = 0;
@@ -215,17 +252,16 @@ export function createLateSelf(): Game {
       }
     },
     draw(ctx, frame) {
-      fillBg(ctx, w, h, palette.soot);
       const ghost = ghostAt(frame.time);
-      if (ghost) {
-        disc(ctx, ghost.x, ghost.y, 16, palette.pond);
-        ctx.globalAlpha = 0.4;
+      const path: Pt[] = [];
+      if (ghost && !reducedMotion()) {
+        for (let i = 6; i > 0; i--) {
+          const sample = ghostAt(frame.time - i * 0.075);
+          if (sample) path.push(sample);
+        }
       }
-      disc(ctx, bx, by, 11, palette.copper);
-      ctx.globalAlpha = 1;
-      for (const b of frame.motion.blobs) {
-        disc(ctx, b.x, b.y, b.radius, palette.bruise);
-      }
+      paintEcho(ctx, { w, h }, field, { x: bx, y: by, vx: bvx, vy: bvy }, ghost, path,
+        activeInputs(frame.motion), [west, east], goalBurst, echoContact, frame.time);
     },
     hud() {
       return `W ${west} · E ${east}`;
@@ -247,10 +283,14 @@ const footMeta: GameMeta = {
 const words = ["OOZE", "SOIL", "COIL", "SILO"];
 
 export function createFootLetters(): Game {
+  const field = letterField();
+  let recognition: ArtBurst | null = null;
   let w = 0;
   let h = 0;
   let stroke: Pt[] = [];
-  let lastTrailT = -1;
+  let lastTrailT: number | null = null;
+  let strokeOwner: string | null = null;
+  let strokeIdle = 0;
   let wordIdx = 0;
   let letterIdx = 0;
   let wrong = "";
@@ -259,14 +299,37 @@ export function createFootLetters(): Game {
     w = nw;
     h = nh;
     stroke = [];
-    lastTrailT = -1;
+    lastTrailT = null;
+    strokeOwner = null;
+    strokeIdle = 0;
     wordIdx = 0;
     letterIdx = 0;
     wrong = "";
+    recognition = null;
   }
 
   function targetWord(): string {
     return words[wordIdx] ?? words[words.length - 1];
+  }
+
+  function finishStroke(time: number): void {
+    if (stroke.length > 12) {
+      const letter = recognize(stroke);
+      if (letter === targetWord()[letterIdx]) {
+        recognition = { ...stroke[stroke.length - 1], t: time };
+        letterIdx++;
+        wrong = "";
+        if (letterIdx >= targetWord().length) {
+          wordIdx = Math.min(wordIdx + 1, words.length - 1);
+          letterIdx = 0;
+        }
+      } else if (letter !== "?") {
+        wrong = "heard " + letter;
+      }
+    }
+    stroke = [];
+    strokeOwner = null;
+    strokeIdle = 0;
   }
 
   return {
@@ -277,50 +340,38 @@ export function createFootLetters(): Game {
       layout(nw, nh);
     },
     update(frame) {
-      for (const p of frame.motion.trail) {
-        if (p.t <= lastTrailT) continue;
-        lastTrailT = p.t;
+      const { trail } = frame.motion;
+      const active = new Map(activeInputs(frame.motion).map((b) => [inputKey(b), b]));
+      if (strokeOwner !== null && !active.has(strokeOwner)) finishStroke(frame.time);
+
+      // Read the whole new batch, including points whose sample times are equal.
+      const cutoff = lastTrailT ?? frame.time - frame.dt + 1e-9;
+      let first = trail.length;
+      while (first > 0 && trail[first - 1].t > cutoff) first--;
+      lastTrailT = Math.max(cutoff, trail[trail.length - 1]?.t ?? cutoff);
+
+      let added = false;
+      for (let i = first; i < trail.length; i++) {
+        const p = trail[i];
+        const key = inputKey(p);
+        if (!active.has(key)) continue;
+        strokeOwner ??= key;
+        if (key !== strokeOwner) continue;
         const prev = stroke[stroke.length - 1];
         if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) < 4) continue;
         stroke.push({ x: p.x, y: p.y });
+        added = true;
       }
       if (stroke.length > 400) stroke = stroke.slice(-400);
-      if (frame.motion.idleFor > 0.4 && stroke.length > 12) {
-        const letter = recognize(stroke);
-        const expected = targetWord()[letterIdx];
-        if (letter === expected) {
-          letterIdx++;
-          wrong = "";
-          if (letterIdx >= targetWord().length) {
-            wordIdx = Math.min(wordIdx + 1, words.length - 1);
-            letterIdx = 0;
-          }
-        } else if (letter !== "?") {
-          wrong = `heard ${letter}`;
-        }
-        stroke = [];
+
+      const owner = strokeOwner === null ? undefined : active.get(strokeOwner);
+      if (owner) {
+        strokeIdle = added || Math.hypot(owner.vx, owner.vy) > 40 ? 0 : strokeIdle + frame.dt;
+        if (strokeIdle > 0.4) finishStroke(frame.time);
       }
     },
-    draw(ctx, _frame) {
-      fillBg(ctx, w, h, palette.ink);
-      if (stroke.length > 1) {
-        ctx.strokeStyle = palette.bile;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(stroke[0].x, stroke[0].y);
-        for (let i = 1; i < stroke.length; i++) ctx.lineTo(stroke[i].x, stroke[i].y);
-        ctx.stroke();
-      }
-      ctx.fillStyle = palette.paper;
-      ctx.font = "28px sans-serif";
-      const word = targetWord();
-      const shown = word.slice(0, letterIdx) + word.slice(letterIdx).replace(/./g, "_");
-      ctx.fillText(shown, w * 0.1, h * 0.15);
-      if (wrong) {
-        ctx.fillStyle = palette.blood;
-        ctx.font = "16px sans-serif";
-        ctx.fillText(wrong, w * 0.1, h * 0.22);
-      }
+    draw(ctx, frame) {
+      paintLetters(ctx, { w, h }, field, stroke, targetWord(), letterIdx, wrong, recognition, frame.time);
     },
     hud() {
       const word = targetWord();
@@ -334,8 +385,8 @@ export function createFootLetters(): Game {
 const batonMeta: GameMeta = {
   id: "baton",
   title: "Baton",
-  blurb: "Thirty marchers mimic you and crowd a pen to win.",
-  howTo: "Keep moving; hold thirty agents inside the pen for 1.5 seconds.",
+  blurb: "Lead a flock of marchers into the pen.",
+  howTo: "Move to lead the flock. Keep thirty agents in the pen for 1.5 seconds.",
   surface: "floor",
   group: "original",
   source: "Tempo",
@@ -349,11 +400,13 @@ interface Agent {
 }
 
 export function createBaton(): Game {
+  const field = flockField();
   let w = 0;
   let h = 0;
   let agents: Agent[] = [];
   let holdT = 0;
   let won = false;
+  let roundArmed = true;
 
   function layout(nw: number, nh: number): void {
     w = nw;
@@ -369,6 +422,7 @@ export function createBaton(): Game {
     }
     holdT = 0;
     won = false;
+    roundArmed = true;
   }
 
   const pen = () => ({
@@ -387,21 +441,32 @@ export function createBaton(): Game {
     },
     update(frame) {
       const dt = Math.min(frame.dt, 0.05);
-      const lead = frame.motion.blobs[0];
-      let heading = 0;
-      let speed = 0;
-      if (lead) {
-        heading = Math.atan2(lead.vy, lead.vx);
-        speed = Math.hypot(lead.vx, lead.vy);
-      }
-      const slowFactor = frame.motion.idleFor > 0.3 ? 0.3 : 1;
+      const lead = activeInputs(frame.motion)[0];
+      const speed = lead ? Math.hypot(lead.vx, lead.vy) : 0;
       const p = pen();
+      const spacing = Math.min(p.w / 8, p.h / 8, 12);
+      const maxSpeed = Math.max(140, Math.min(w, h) * 0.6);
+      const response = 1 - Math.exp(-20 * dt);
       let inside = 0;
-      for (const a of agents) {
-        a.vx = Math.cos(heading) * speed * slowFactor * 0.85 + a.vx * 0.15;
-        a.vy = Math.sin(heading) * speed * slowFactor * 0.85 + a.vy * 0.15;
-        a.x += a.vx * dt;
-        a.y += a.vy * dt;
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i];
+        let vx = 0;
+        let vy = 0;
+        if (lead && speed > 20) {
+          // Each marcher follows a separate formation position around the moving leader.
+          const targetX = lead.x + ((i % 6) - 2.5) * spacing;
+          const targetY = lead.y + (Math.floor(i / 6) - 2.5) * spacing;
+          const tempo = Math.min(0.25, maxSpeed * 0.25 / speed);
+          vx = (targetX - a.x) * 2.8 + lead.vx * tempo;
+          vy = (targetY - a.y) * 2.8 + lead.vy * tempo;
+          const limit = Math.min(1, maxSpeed / (Math.hypot(vx, vy) || 1));
+          vx *= limit;
+          vy *= limit;
+        }
+        a.vx += (vx - a.vx) * response;
+        a.vy += (vy - a.vy) * response;
+        a.x = clamp(a.x + a.vx * dt, 0, w);
+        a.y = clamp(a.y + a.vy * dt, 0, h);
         if (
           a.x > p.x &&
           a.x < p.x + p.w &&
@@ -411,10 +476,11 @@ export function createBaton(): Game {
           inside++;
         }
       }
-      if (inside >= 30) holdT += dt;
-      else holdT = Math.max(0, holdT - dt * 0.5);
-      if (holdT >= 1.5) {
+      if (inside < 30) roundArmed = true;
+      holdT = !won && roundArmed && inside >= 30 ? holdT + dt : 0;
+      if (holdT + 1e-9 >= 1.5) {
         won = true;
+        roundArmed = false;
         holdT = 0;
         for (const a of agents) {
           a.vx = (Math.random() - 0.5) * 200;
@@ -423,17 +489,8 @@ export function createBaton(): Game {
       }
       if (won && frame.motion.idleFor > 0.5) won = false;
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.moss);
-      const p = pen();
-      ctx.strokeStyle = palette.bile;
-      ctx.strokeRect(p.x, p.y, p.w, p.h);
-      ctx.fillStyle = palette.paper;
-      ctx.font = "14px sans-serif";
-      ctx.fillText("pen", p.x, p.y - 6);
-      for (const a of agents) {
-        disc(ctx, a.x, a.y, 5, palette.copper);
-      }
+    draw(ctx, frame) {
+      paintFlock(ctx, { w, h }, field, pen(), agents, activeInputs(frame.motion)[0], holdT, won, frame.time);
     },
     hud() {
       if (won) return "round won";
@@ -460,6 +517,7 @@ interface Flower {
 }
 
 export function createCrossedWire(): Game {
+  const field = gardenField();
   let w = 0;
   let h = 0;
   let flowers: Flower[] = [];
@@ -504,22 +562,8 @@ export function createCrossedWire(): Game {
         if (resetHold > 1.2) layout(w, h);
       } else resetHold = 0;
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.soot);
-      ctx.strokeStyle = palette.copper;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.5, 0);
-      ctx.lineTo(w * 0.5, h);
-      ctx.stroke();
-      for (const f of flowers) {
-        const col = f.bloom > 0.5 ? palette.bile : palette.bruise;
-        disc(ctx, f.x, f.y, 8 + f.bloom * 14, col);
-        ctx.strokeStyle = palette.moss;
-        ctx.beginPath();
-        ctx.moveTo(f.x, f.y);
-        ctx.lineTo(f.x, f.y + 40);
-        ctx.stroke();
-      }
+    draw(ctx, frame) {
+      paintGarden(ctx, { w, h }, field, flowers, frame.motion.blobs, resetHold, frame.time);
     },
     hud() {
       let open = 0;
@@ -553,12 +597,15 @@ interface Grain {
 }
 
 export function createPocketWells(): Game {
+  const field = currentField();
+  let capture: ArtBurst | null = null;
+  let passage: ArtBurst | null = null;
   let w = 0;
   let h = 0;
   let wells: Well[] = [];
   let grains: Grain[] = [];
   let score = 0;
-  let stillAcc = 0;
+  let stillness = new Map<string, number>();
 
   function layout(nw: number, nh: number): void {
     w = nw;
@@ -566,7 +613,9 @@ export function createPocketWells(): Game {
     wells = [];
     grains = [];
     score = 0;
-    stillAcc = 0;
+    capture = null;
+    passage = null;
+    stillness.clear();
     for (let i = 0; i < 30; i++) {
       grains.push({ x: -Math.random() * 60, y: 40 + Math.random() * (h - 80), vy: 0 });
     }
@@ -581,18 +630,21 @@ export function createPocketWells(): Game {
     },
     update(frame) {
       const dt = Math.min(frame.dt, 0.05);
-      for (const b of frame.motion.blobs) {
-        const spd = Math.hypot(b.vx, b.vy);
-        if (spd < 40) {
-          stillAcc += dt;
-          if (stillAcc > 0.6 && wells.length < 4) {
-            wells.push({ x: b.x, y: b.y, life: 8 });
-            stillAcc = 0;
-          }
-        } else stillAcc = 0;
-      }
       for (const well of wells) well.life -= dt;
       wells = wells.filter((well) => well.life > 0);
+
+      const held = new Map<string, number>();
+      for (const b of activeInputs(frame.motion)) {
+        if (Math.hypot(b.vx, b.vy) >= 40) continue;
+        const key = inputKey(b);
+        const duration = (stillness.get(key) ?? 0) + dt;
+        if (duration > 0.6 && wells.length < 4) {
+          wells.push({ x: b.x, y: b.y, life: 8 });
+        } else {
+          held.set(key, Math.min(duration, 0.6));
+        }
+      }
+      stillness = held;
 
       for (const g of grains) {
         g.x += 70 * dt;
@@ -610,11 +662,13 @@ export function createPocketWells(): Game {
         if (!pulled) g.y += g.vy;
         if (g.x > w - 20) {
           score++;
+          passage = { x: w - 20, y: g.y, t: frame.time };
           g.x = -10;
           g.y = 40 + Math.random() * (h - 80);
         }
         for (const well of wells) {
           if (Math.hypot(g.x - well.x, g.y - well.y) < 14) {
+            capture = { x: well.x, y: well.y, t: frame.time };
             g.x = 0;
             g.y = Math.random() * h;
             score += 2;
@@ -626,17 +680,12 @@ export function createPocketWells(): Game {
         grains.push({ x: -10, y: Math.random() * h, vy: 0 });
       }
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.ink);
-      for (const well of wells) {
-        disc(ctx, well.x, well.y, 18, palette.pond);
-        ctx.globalAlpha = well.life / 8;
-        ring(ctx, well.x, well.y, 24, palette.bile, 2);
-        ctx.globalAlpha = 1;
-      }
-      for (const g of grains) {
-        disc(ctx, g.x, g.y, 3, palette.slime);
-      }
+    draw(ctx, frame) {
+      const holds = activeInputs(frame.motion).flatMap((b) => {
+        const duration = stillness.get(inputKey(b));
+        return duration === undefined ? [] : [{ x: b.x, y: b.y, fraction: duration / 0.6 }];
+      });
+      paintWells(ctx, { w, h }, field, wells, grains, holds, capture, passage, frame.time);
     },
     hud() {
       return `grains ${score} · wells ${wells.length}`;

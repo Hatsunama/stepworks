@@ -7,7 +7,17 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test --test-concurrency=1 tests/*.test.ts",
+    "test:release": "node scripts/verify-release.mjs",
+    "test:wall": "node scripts/verify-wall.mjs",
+    "serve:release": "node scripts/serve-release.mjs",
+    "check": "npm test && npm run build && npm run lint",
+    "test:phones": "node scripts/verify-phones.mjs",
+    "test:webkit": "node scripts/verify-release.mjs webkit",
+    "test:art": "node scripts/verify-art-pilot.mjs",
+    "test:art:phones": "node scripts/verify-art-phones.mjs",
+    "test:multiplayer": "node scripts/verify-multiplayer.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
@@ -34,6 +44,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "oxlint": "^1.94.0",
+    "playwright-core": "^1.65.1",
     "typescript": "~7.0.2",
     "vite": "^8.4.0"
   }

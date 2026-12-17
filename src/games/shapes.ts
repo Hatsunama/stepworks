@@ -1,6 +1,9 @@
 // Falling Shapes / Shape Shuffle / Fish Pond / Scatter / Tile Flip
+import { createTadpoleArt } from "../art/tadpole.ts";
 import type { Frame, Game, GameMeta } from "./types.ts";
-import { palette, fillBg, disc, poly, paintRoom, mulberry32 } from "../engine/draw.ts";
+import { palette, mulberry32 } from "../engine/draw.ts";
+import { createDiceArt, createWorkshopArt } from "../art/shapesWorkshop.ts";
+import { createQuiltArt, createTurncoatArt } from "../art/shapesTextiles.ts";
 
 interface FallShape {
   x: number;
@@ -63,8 +66,8 @@ function fleeImpulse(
   let ny = vy;
   const imp = frame.motion.impulse(x, y);
   if (imp.power > 0.02) {
-    nx += imp.x * 180 * imp.power;
-    ny += imp.y * 180 * imp.power;
+    nx += imp.x * 180 * imp.power * frame.dt * 60;
+    ny += imp.y * 180 * imp.power * frame.dt * 60;
   }
   for (const b of frame.motion.blobs) {
     const dx = x - b.x;
@@ -90,6 +93,7 @@ const skyMeta: GameMeta = {
 };
 
 export function createSky(): Game {
+  const drawArt = createWorkshopArt();
   let w = 0;
   let h = 0;
   let shapes: FallShape[] = [];
@@ -153,12 +157,7 @@ export function createSky(): Game {
       }
     },
     draw(ctx) {
-      fillBg(ctx, w, h, palette.ink);
-      ctx.fillStyle = palette.moss;
-      ctx.fillRect(0, h - 10, w, 10);
-      for (const s of shapes) {
-        poly(ctx, s.x, s.y, s.r, s.sides, s.rot, s.color);
-      }
+      drawArt(ctx, w, h, shapes);
     },
     hud() {
       return `junk ${shapes.length}`;
@@ -177,6 +176,7 @@ const diceMeta: GameMeta = {
 };
 
 export function createDice(): Game {
+  const drawArt = createDiceArt();
   let w = 0;
   let h = 0;
   let pieces: HomeShape[] = [];
@@ -227,13 +227,7 @@ export function createDice(): Game {
       }
     },
     draw(ctx) {
-      fillBg(ctx, w, h, palette.soot);
-      ctx.fillStyle = palette.copper;
-      ctx.fillRect(0, h * 0.72, w, h * 0.28);
-      for (const p of pieces) {
-        ring(ctx, p.homeX, p.homeY, p.r * 0.6, palette.bile, 1);
-        poly(ctx, p.x, p.y, p.r, p.sides, p.rot, p.color);
-      }
+      drawArt(ctx, w, h, pieces);
     },
     hud() {
       let away = 0;
@@ -243,21 +237,6 @@ export function createDice(): Game {
       return `restless ${away}`;
     },
   };
-}
-
-function ring(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number,
-  stroke: string,
-  width: number,
-): void {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = width;
-  ctx.stroke();
 }
 
 const tadpoleMeta: GameMeta = {
@@ -274,6 +253,7 @@ export function createTadpoles(): Game {
   let w = 0;
   let h = 0;
   let tadpoles: Tadpole[] = [];
+  const art = createTadpoleArt();
 
   function layout(nw: number, nh: number): void {
     w = nw;
@@ -331,8 +311,8 @@ export function createTadpoles(): Game {
         }
         const imp = frame.motion.impulse(t.x, t.y);
         if (imp.power > 0.03) {
-          t.vx += imp.x * 80 * imp.power;
-          t.vy += imp.y * 80 * imp.power;
+          t.vx += imp.x * 80 * imp.power * dt * 60;
+          t.vy += imp.y * 80 * imp.power * dt * 60;
         }
         t.vx *= Math.pow(0.94, dt * 60);
         t.vy *= Math.pow(0.94, dt * 60);
@@ -342,25 +322,8 @@ export function createTadpoles(): Game {
         wrapDish(t);
       }
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.ink);
-      ctx.fillStyle = palette.pond;
-      ctx.beginPath();
-      ctx.ellipse(w * 0.5, h * 0.5, w * 0.43, h * 0.39, 0, 0, Math.PI * 2);
-      ctx.fill();
-      for (const t of tadpoles) {
-        const ang = Math.atan2(t.vy, t.vx);
-        disc(ctx, t.x, t.y, 5, palette.slime);
-        ctx.strokeStyle = palette.bile;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(t.x, t.y);
-        ctx.lineTo(
-          t.x - Math.cos(ang) * 14 + Math.sin(t.tail) * 4,
-          t.y - Math.sin(ang) * 14 + Math.cos(t.tail) * 4,
-        );
-        ctx.stroke();
-      }
+    draw(ctx, frame) {
+      art.draw(ctx, w, h, tadpoles, frame.time);
     },
     hud() {
       return `school ${tadpoles.length}`;
@@ -379,19 +342,14 @@ const fleaMeta: GameMeta = {
 };
 
 export function createFlea(): Game {
+  const drawArt = createQuiltArt();
   let w = 0;
   let h = 0;
   let tiles: QuiltTile[] = [];
-  let room: HTMLCanvasElement | null = null;
 
   function layout(nw: number, nh: number): void {
     w = nw;
     h = nh;
-    room = document.createElement("canvas");
-    room.width = w;
-    room.height = h;
-    const rc = room.getContext("2d");
-    if (rc) paintRoom(rc, w, h, 55);
     tiles = [];
     const cols = 8;
     const rows = 6;
@@ -435,16 +393,7 @@ export function createFlea(): Game {
       }
     },
     draw(ctx) {
-      if (room) ctx.drawImage(room, 0, 0);
-      else fillBg(ctx, w, h, palette.soot);
-      for (const t of tiles) {
-        const dist = Math.hypot(t.x - t.homeX, t.y - t.homeY);
-        const col = dist > 8 ? palette.bruise : palette.copper;
-        ctx.fillStyle = col;
-        ctx.fillRect(t.x - t.size, t.y - t.size, t.size * 2, t.size * 2);
-        ctx.strokeStyle = palette.tooth;
-        ctx.strokeRect(t.x - t.size, t.y - t.size, t.size * 2, t.size * 2);
-      }
+      drawArt(ctx, w, h, tiles);
     },
     hud() {
       let off = 0;
@@ -466,9 +415,8 @@ const tilesMeta: GameMeta = {
   source: "Tile Flip",
 };
 
-const faceColors = [palette.copper, palette.pond, palette.bruise, palette.bile];
-
 export function createTiles(): Game {
+  const drawArt = createTurncoatArt();
   let w = 0;
   let h = 0;
   let cols = 0;
@@ -526,30 +474,7 @@ export function createTiles(): Game {
       }
     },
     draw(ctx) {
-      fillBg(ctx, w, h, palette.soot);
-      const cw = w / cols;
-      const ch = h / rows;
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          const c = cells[y * cols + x];
-          const t = c.flipT > 0 ? 1 - c.flipT / 0.35 : 1;
-          const col = faceColors[c.face];
-          const px = x * cw;
-          const py = y * ch;
-          ctx.save();
-          ctx.translate(px + cw / 2, py + ch / 2);
-          const scaleY = t < 0.5 ? t * 2 : 1;
-          ctx.scale(1, Math.max(0.05, scaleY));
-          ctx.fillStyle = col;
-          ctx.fillRect(-cw / 2 + 2, -ch / 2 + 2, cw - 4, ch - 4);
-          if (c.face % 2 === 0) {
-            disc(ctx, 0, 0, Math.min(cw, ch) * 0.2, palette.ink);
-          } else {
-            poly(ctx, 0, 0, Math.min(cw, ch) * 0.22, 3, 0, palette.tooth);
-          }
-          ctx.restore();
-        }
-      }
+      drawArt(ctx, w, h, cols, rows, cells);
     },
     hud() {
       return "flip on enter";

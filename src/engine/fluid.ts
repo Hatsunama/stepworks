@@ -5,6 +5,7 @@ export class Fluid {
   vx: Float32Array;
   vy: Float32Array;
   private fillTarget = 0;
+  private pendingTime = 0;
 
   constructor(w = 72, h = 40) {
     this.w = w;
@@ -35,7 +36,19 @@ export class Fluid {
     dt: number,
     opts?: { gravity?: number; decay?: number; refill?: number },
   ): void {
-    if (dt <= 0) return;
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    this.pendingTime += dt;
+    const fixedDt = 1 / 60;
+    while (this.pendingTime + 1e-9 >= fixedDt) {
+      this.advance(fixedDt, opts);
+      this.pendingTime = Math.max(0, this.pendingTime - fixedDt);
+    }
+  }
+
+  private advance(
+    dt: number,
+    opts?: { gravity?: number; decay?: number; refill?: number },
+  ): void {
     const gravity = opts?.gravity ?? 0;
     const decay = opts?.decay ?? 1.4;
     const refill = opts?.refill ?? 0;
@@ -43,7 +56,6 @@ export class Fluid {
 
     const vx0 = new Float32Array(this.vx);
     const vy0 = new Float32Array(this.vy);
-    const dens0 = new Float32Array(this.dens);
 
     // One Jacobi diffuse on velocity
     const alpha = 0.2;
@@ -73,14 +85,14 @@ export class Fluid {
       }
     }
 
-    // Advect density (semi-Lagrangian)
+    // Density and velocity follow the diffused, divergence-damped flow.
     const densOut = new Float32Array(n);
     for (let y = 0; y < this.h; y++) {
       for (let x = 0; x < this.w; x++) {
         const i = y * this.w + x;
         const px = x - this.vx[i] * dt;
         const py = y - this.vy[i] * dt;
-        densOut[i] = this.sampleBilinear(dens0, px, py);
+        densOut[i] = this.sampleBilinear(this.dens, px, py);
       }
     }
     this.dens.set(densOut);
@@ -91,10 +103,10 @@ export class Fluid {
     for (let y = 0; y < this.h; y++) {
       for (let x = 0; x < this.w; x++) {
         const i = y * this.w + x;
-        const px = x - vx0[i] * dt;
-        const py = y - vy0[i] * dt;
-        vxOut[i] = this.sampleBilinear(vx0, px, py);
-        vyOut[i] = this.sampleBilinear(vy0, px, py);
+        const px = x - this.vx[i] * dt;
+        const py = y - this.vy[i] * dt;
+        vxOut[i] = this.sampleBilinear(this.vx, px, py);
+        vyOut[i] = this.sampleBilinear(this.vy, px, py);
       }
     }
     this.vx.set(vxOut);
@@ -123,17 +135,17 @@ export class Fluid {
     x: number,
     y: number,
   ): number {
+    x = Math.max(0, Math.min(x, this.w - 1));
+    y = Math.max(0, Math.min(y, this.h - 1));
     const x0 = Math.floor(x);
     const y0 = Math.floor(y);
     const fx = x - x0;
     const fy = y - y0;
     const x1 = Math.min(x0 + 1, this.w - 1);
     const y1 = Math.min(y0 + 1, this.h - 1);
-    const x0c = Math.max(0, x0);
-    const y0c = Math.max(0, y0);
-    const i00 = y0c * this.w + x0c;
-    const i10 = y0c * this.w + x1;
-    const i01 = y1 * this.w + x0c;
+    const i00 = y0 * this.w + x0;
+    const i10 = y0 * this.w + x1;
+    const i01 = y1 * this.w + x0;
     const i11 = y1 * this.w + x1;
     const v00 = field[i00];
     const v10 = field[i10];

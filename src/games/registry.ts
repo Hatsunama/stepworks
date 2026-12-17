@@ -1,4 +1,5 @@
 import type { Game, GameMeta } from "./types.ts";
+import { createBike, createSnow } from "./wall/game.ts";
 import { createPetri } from "./petri.ts";
 import { createVeil, createRime } from "./covers.ts";
 import {
@@ -44,6 +45,8 @@ import {
 } from "./originalsB.ts";
 
 export const catalog: GameMeta[] = [
+  createBike().meta,
+  createSnow().meta,
   createPetri().meta,
   createVeil().meta,
   createRime().meta,
@@ -79,6 +82,8 @@ export const catalog: GameMeta[] = [
 ];
 
 const factories: Record<string, () => Game> = {
+  "ridge-run": createBike,
+  "powder-line": createSnow,
   "petri-match": createPetri,
   veil: createVeil,
   rime: createRime,
@@ -114,6 +119,7 @@ const factories: Record<string, () => Game> = {
 };
 
 export function createGame(id: string): Game | null {
+  if (!Object.hasOwn(factories, id)) return null;
   const factory = factories[id];
   if (!factory) return null;
   return factory();

@@ -1,6 +1,11 @@
 // Footprints / Balloon Pop / Break Apart / Disco Dots
+import { MAX_INPUT_GAP } from "../engine/motion.ts";
 import type { Game, GameMeta } from "./types.ts";
-import { palette, fillBg, disc, ring, clamp, mulberry32 } from "../engine/draw.ts";
+import { palette, clamp, mulberry32 } from "../engine/draw.ts";
+import { createSoupArt } from "../art/floorSoup.ts";
+import { createCarnivalArt } from "../art/floorCarnival.ts";
+import { createTotemArt } from "../art/floorTotem.ts";
+import { createDiscoArt } from "../art/floorDisco.ts";
 
 interface Stamp {
   x: number;
@@ -44,16 +49,19 @@ const stepSoupMeta: GameMeta = {
 };
 
 export function createStepSoup(): Game {
+  const drawArt = createSoupArt();
   let w = 0;
   let h = 0;
   let stamps: Stamp[] = [];
   let flipFoot = false;
+  const stampTime = new Map<string, number>();
 
   function layout(nw: number, nh: number): void {
     w = nw;
     h = nh;
     stamps = [];
     flipFoot = false;
+    stampTime.clear();
   }
 
   return {
@@ -65,47 +73,28 @@ export function createStepSoup(): Game {
     },
     update(frame) {
       const dt = Math.min(frame.dt, 0.05);
+      const active = new Set<string>();
       for (const b of frame.motion.blobs) {
-        if (Math.hypot(b.vx, b.vy) > 30) {
-          stamps.push({
-            x: b.x,
-            y: b.y,
-            angle: Math.atan2(b.vy, b.vx),
-            life: 1,
-            ripple: flipFoot,
-          });
+        const key = (b.source ?? "pointer") + ":" + b.id;
+        active.add(key);
+        if (b.sampleDt === 0) continue;
+        const duration = Math.min(b.sampleDt ?? dt, MAX_INPUT_GAP);
+        let credit = Math.hypot(b.vx, b.vy) > 30 ? (stampTime.get(key) ?? 0) + duration : 0;
+        while (credit + 1e-9 >= 1 / 60) {
+          stamps.push({ x: b.x, y: b.y, angle: Math.atan2(b.vy, b.vx), life: 1, ripple: flipFoot });
           flipFoot = !flipFoot;
+          credit -= 1 / 60;
         }
+        stampTime.set(key, Math.max(0, credit));
       }
-      for (const s of stamps) s.life -= dt * 0.25;
+      for (const key of stampTime.keys()) if (!active.has(key)) stampTime.delete(key);
+      // Age prints on the same real-time clock as the incoming samples.
+      const fade = (frame.motion.elapsed || dt) * 0.25;
+      for (const s of stamps) s.life -= fade;
       stamps = stamps.filter((s) => s.life > 0.02);
     },
     draw(ctx, frame) {
-      fillBg(ctx, w, h, palette.pond);
-      for (let i = 0; i < 12; i++) {
-        ctx.globalAlpha = 0.15;
-        disc(ctx, (i % 4) * (w / 4) + w / 8, (Math.floor(i / 4) + 0.5) * (h / 4), h * 0.12, palette.moss);
-      }
-      ctx.globalAlpha = 1;
-      for (const s of stamps) {
-        ctx.save();
-        ctx.translate(s.x, s.y);
-        ctx.rotate(s.angle);
-        ctx.globalAlpha = s.life * 0.8;
-        if (!s.ripple) {
-          ctx.fillStyle = palette.bile;
-          ctx.beginPath();
-          ctx.ellipse(-6, -4, 10, 14, 0.3, 0, Math.PI * 2);
-          ctx.ellipse(10, -2, 10, 14, -0.2, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ring(ctx, 0, 0, 18 * (2 - s.life), palette.slime, 2);
-        }
-        ctx.restore();
-      }
-      for (const b of frame.motion.blobs) {
-        disc(ctx, b.x, b.y, b.radius, palette.bruise);
-      }
+      drawArt(ctx, w, h, stamps, frame.motion.blobs, frame.time);
     },
     hud() {
       return `prints ${stamps.length}`;
@@ -125,6 +114,7 @@ const lungMeta: GameMeta = {
 };
 
 export function createLung(): Game {
+  const drawArt = createCarnivalArt();
   let w = 0;
   let h = 0;
   let balloons: Balloon[] = [];
@@ -199,31 +189,13 @@ export function createLung(): Game {
       }
       confetti = confetti.filter((c) => c.life > 0);
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.soot);
-      for (const b of balloons) {
-        const col = lerpColor(palette.pond, palette.bile, b.hue);
-        disc(ctx, b.x, b.y, b.r, col);
-        ctx.strokeStyle = palette.tooth;
-        ctx.beginPath();
-        ctx.moveTo(b.x, b.y + b.r);
-        ctx.lineTo(b.x, b.y + b.r + 28);
-        ctx.stroke();
-      }
-      for (const c of confetti) {
-        ctx.globalAlpha = c.life;
-        disc(ctx, c.x, c.y, 3, c.c);
-      }
-      ctx.globalAlpha = 1;
+    draw(ctx, frame) {
+      drawArt(ctx, w, h, balloons, confetti, frame.time);
     },
     hud() {
       return `pops ${pops}`;
     },
   };
-}
-
-function lerpColor(a: string, b: string, t: number): string {
-  return t < 0.5 ? a : b;
 }
 
 // --- Totem Crack ---
@@ -238,6 +210,7 @@ const totemMeta: GameMeta = {
 };
 
 export function createTotem(): Game {
+  const drawArt = createTotemArt();
   let w = 0;
   let h = 0;
   let pieces: Piece[] = [];
@@ -281,8 +254,8 @@ export function createTotem(): Game {
             const force = (1 - d / (b.radius + 6)) * 220;
             p.vx += (dx / d) * force * dt;
             p.vy += (dy / d) * force * dt;
-            p.vx += b.vx * 0.08;
-            p.vy += b.vy * 0.08;
+            p.vx += b.vx * 0.08 * dt * 60;
+            p.vy += b.vy * 0.08 * dt * 60;
           }
         }
         const ax = (p.homeX - p.x) * k;
@@ -296,13 +269,7 @@ export function createTotem(): Game {
       }
     },
     draw(ctx) {
-      fillBg(ctx, w, h, palette.ink);
-      for (const p of pieces) {
-        const dist = Math.hypot(p.x - p.homeX, p.y - p.homeY);
-        const col = lerpColor(palette.copper, palette.blood, clamp(dist / 80, 0, 1));
-        disc(ctx, p.x, p.y, 5, col);
-      }
-      ring(ctx, w * 0.5, h * 0.35, Math.min(w, h) * 0.22, palette.bile, 2);
+      drawArt(ctx, w, h, pieces);
     },
     hud() {
       let scattered = 0;
@@ -326,6 +293,7 @@ const feverMeta: GameMeta = {
 };
 
 export function createFever(): Game {
+  const drawArt = createDiscoArt();
   let w = 0;
   let h = 0;
   let cols = 0;
@@ -364,7 +332,7 @@ export function createFever(): Game {
             const d = Math.hypot(dx, dy);
             if (d > rad) continue;
             const i = gy * cols + gx;
-            grid[i].energy = clamp(grid[i].energy + (1 - d / rad) * 0.6, 0, 1);
+            grid[i].energy = clamp(grid[i].energy + (1 - d / rad) * 0.6 * dt * 60, 0, 1);
           }
         }
       }
@@ -375,18 +343,8 @@ export function createFever(): Game {
       }
       frame.audio.setDrone(sum / grid.length);
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.moss);
-      const cellW = w / cols;
-      const cellH = h / rows;
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          const e = grid[y * cols + x].energy;
-          const col = e < 0.33 ? palette.pond : e < 0.66 ? palette.bruise : palette.copper;
-          const r = Math.min(cellW, cellH) * 0.32 * (0.4 + e * 0.8);
-          disc(ctx, (x + 0.5) * cellW, (y + 0.5) * cellH, r, col);
-        }
-      }
+    draw(ctx, frame) {
+      drawArt(ctx, w, h, cols, rows, grid, frame.time);
     },
     hud() {
       let avg = 0;

@@ -1,7 +1,6 @@
 // Sports
 import type { Frame, Game, GameMeta } from "./types.ts";
-import type { MotionBlob } from "../engine/motion.ts";
-import { palette, fillBg, disc, ring } from "../engine/draw.ts";
+import { createPetriArt } from "../art/petri.ts";
 
 const meta: GameMeta = {
   id: "petri-match",
@@ -37,17 +36,21 @@ export function createPetri(): Game {
   let east = 0;
   let puckMode = true;
   let freezeT = 0;
+  const chip = { x: 22, y: 82, r: 20 };
+  const goalHalfHeight = 36;
   let hudText = "West 0 — East 0";
   const br = 14;
+  const art = createPetriArt();
 
   function serve(): void {
     bx = w * 0.5;
-    by = h * 0.5;
+    by = h * 0.52;
     bvx = (Math.random() > 0.5 ? 1 : -1) * 180;
     bvy = (Math.random() - 0.5) * 80;
   }
 
   function layout(nw: number, nh: number): void {
+    art.reset();
     w = nw;
     h = nh;
     serve();
@@ -57,16 +60,11 @@ export function createPetri(): Game {
     hudText = "West 0 — East 0";
   }
 
-  function blobKick(blobs: MotionBlob[], frame: Frame): void {
-    for (const b of blobs) {
-      const dx = bx - b.x;
-      const dy = by - b.y;
-      if (Math.hypot(dx, dy) < br + b.radius) {
-        const imp = applyImpulse(bx, by, frame, puckMode ? 1 : 1.4);
-        bvx += imp.x;
-        bvy += imp.y;
-      }
-    }
+  function blobKick(frame: Frame): void {
+    const imp = applyImpulse(bx, by, frame, puckMode ? 1 : 1.4);
+    const rate = frame.dt * 60;
+    bvx += imp.x * rate;
+    bvy += imp.y * rate;
   }
 
   return {
@@ -87,17 +85,13 @@ export function createPetri(): Game {
         return;
       }
 
-      const chipR = 28;
-      if (frame.motion.pressed) {
-        for (const b of frame.motion.blobs) {
-          if (b.x < chipR * 1.2 && b.y < chipR * 1.2) {
-            puckMode = !puckMode;
-            break;
-          }
+      for (const b of frame.motion.blobs) {
+        if (frame.motion.pressedIds?.has(b.id) && Math.hypot(b.x - chip.x, b.y - chip.y) <= chip.r) {
+          puckMode = !puckMode;
+          break;
         }
       }
-
-      blobKick(frame.motion.blobs, frame);
+      blobKick(frame);
 
       const friction = puckMode ? 0.92 : 0.97;
       bvx *= Math.pow(friction, dt * 60);
@@ -113,25 +107,33 @@ export function createPetri(): Game {
       const pdx = (bx - cx) / rx;
       const pdy = (by - cy) / ry;
       const d = pdx * pdx + pdy * pdy;
-      if (d > 1) {
+      const inGoalOpening = Math.abs(by - cy) < goalHalfHeight;
+      if (d > 1 && !inGoalOpening) {
         const len = Math.sqrt(d);
         bx = cx + (pdx / len) * rx;
         by = cy + (pdy / len) * ry;
-        const nx = pdx / len;
-        const ny = pdy / len;
+        const normalLength = Math.hypot(pdx / rx, pdy / ry) || 1;
+        const nx = (pdx / rx) / normalLength;
+        const ny = (pdy / ry) / normalLength;
         const dot = bvx * nx + bvy * ny;
-        bvx -= 2 * dot * nx * (puckMode ? 0.85 : 1.1);
-        bvy -= 2 * dot * ny * (puckMode ? 0.85 : 1.1);
+        if (dot > 0) {
+          const bounce = puckMode ? 0.85 : 0.95;
+          bvx -= (1 + bounce) * dot * nx;
+          bvy -= (1 + bounce) * dot * ny;
+        }
       }
 
       const gl = h * 0.52;
-      const gw = 22;
-      if (bx < gw && Math.abs(by - gl) < 36 && bvx < 0) {
+      const westMouth = w * 0.04;
+      const eastMouth = w * 0.96;
+      if (bx < westMouth && Math.abs(by - gl) < goalHalfHeight && bvx < 0) {
+        art.score("west", frame.time);
         west++;
         serve();
         bvx = Math.abs(bvx);
       }
-      if (bx > w - gw && Math.abs(by - gl) < 36 && bvx > 0) {
+      if (bx > eastMouth && Math.abs(by - gl) < goalHalfHeight && bvx > 0) {
+        art.score("east", frame.time);
         east++;
         serve();
         bvx = -Math.abs(bvx);
@@ -144,58 +146,18 @@ export function createPetri(): Game {
         east = 0;
         serve();
       }
+      art.sample(bx, by, frame.time);
     },
     draw(ctx, frame) {
-      fillBg(ctx, w, h, palette.ink);
-      const cx = w * 0.5;
-      const cy = h * 0.52;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(w * 0.46, h * 0.38);
-      ctx.beginPath();
-      ctx.arc(0, 0, 1, 0, Math.PI * 2);
-      ctx.restore();
-      ctx.strokeStyle = palette.slime;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      ctx.fillStyle = palette.moss;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, w * 0.45, h * 0.37, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = palette.bile;
-      ctx.beginPath();
-      ctx.arc(16, h - 48, 22, Math.PI * 0.2, Math.PI * 1.2);
-      ctx.arc(16, h - 48, 14, Math.PI * 1.2, Math.PI * 0.2, true);
-      ctx.fill();
-      ctx.fillStyle = palette.blood;
-      ctx.beginPath();
-      ctx.arc(w - 16, h - 48, 22, Math.PI * 0.2, Math.PI * 1.2);
-      ctx.arc(w - 16, h - 48, 14, Math.PI * 1.2, Math.PI * 0.2, true);
-      ctx.fill();
-
-      ctx.fillStyle = palette.copper;
-      ctx.font = "11px sans-serif";
-      ctx.fillText(puckMode ? "puck" : "cell", 8, 18);
-
-      const chipColor = puckMode ? palette.pond : palette.bruise;
-      disc(ctx, 22, 22, 20, chipColor);
-      ring(ctx, 22, 22, 20, palette.tooth, 1.5);
-
-      disc(ctx, bx, by, br, puckMode ? palette.copper : palette.bile);
-      ring(ctx, bx, by, br, palette.tooth, 1);
-
-      for (const b of frame.motion.blobs) {
-        disc(ctx, b.x, b.y, b.radius * 0.85, palette.bruise);
-      }
-
-      if (freezeT > 0) {
-        ctx.fillStyle = palette.paper;
-        ctx.globalAlpha = 0.7;
-        ctx.fillRect(0, 0, w, h);
-        ctx.globalAlpha = 1;
-      }
+      art.draw(ctx, frame, {
+        w,
+        h,
+        puck: { x: bx, y: by, r: br },
+        chip,
+        puckMode,
+        goalHalfHeight,
+        frozen: freezeT > 0,
+      });
     },
     hud() {
       return hudText;

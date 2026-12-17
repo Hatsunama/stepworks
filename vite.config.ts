@@ -2,12 +2,23 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type Connect } from 'vite'
+import { serveKinect } from './scripts/kinect/bridge.mjs'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
 
+function attachKinect({ middlewares }: { middlewares: Connect.Server }) {
+  middlewares.use('/kinect', (req, res, next) => {
+    serveKinect(req, res).catch(next)
+  })
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: 'stepworks-kinect',
+    configureServer: attachKinect,
+    configurePreviewServer: attachKinect,
+  }],
   resolve: {
     alias: {
       '@': path.resolve(root, 'src'),

@@ -159,3 +159,76 @@
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+/* The pilot uses the same controls and input boundaries with a stable contrast layer. */
+.stage-shell[data-art-pilot] {
+  --pilot-chrome: rgb(6 25 29 / 92%);
+  --pilot-ink: #ecfff6;
+  --pilot-edge: rgb(172 231 208 / 24%);
+}
+.stage-shell[data-art-pilot] .stage-toolbar {
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+  gap: 8px;
+}
+.stage-shell[data-art-pilot] .stage-toolbar button,
+.stage-shell[data-art-pilot] .stage-title,
+.stage-shell[data-art-pilot] .stage-hud {
+  color: var(--pilot-ink);
+  background: var(--pilot-chrome);
+  border: 1px solid var(--pilot-edge);
+  box-shadow: 0 3px 14px rgb(0 10 15 / 16%);
+}
+.stage-shell[data-art-pilot] .stage-toolbar button {
+  min-height: 36px;
+  border-radius: 12px;
+}
+.stage-shell[data-art-pilot] .stage-toolbar button:hover {
+  background: #183f44;
+}
+.stage-shell[data-art-pilot] .stage-title {
+  padding: 5px 13px;
+  border-radius: 12px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 24px;
+  font-weight: 650;
+  letter-spacing: .01em;
+}
+.stage-shell[data-art-pilot] .stage-hud {
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: max(12px, env(safe-area-inset-left));
+  max-width: calc(100% - 24px);
+  padding: 7px 12px;
+  border-radius: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.stage-shell[data-art-pilot] .stage-idle {
+  background: linear-gradient(transparent 58%, rgb(4 21 26 / 75%));
+}
+.stage-shell[data-art-pilot] .stage-idle p {
+  color: #f0fff7;
+  text-shadow: 0 2px 5px #031b20;
+}
+.pilot-game-card {
+  padding-top: 0;
+  border-color: rgb(115 188 162 / 30%);
+}
+.pilot-cover {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  object-fit: cover;
+  background: #072e36;
+  border-bottom: 1px solid rgb(115 188 162 / 20%);
+  transition: filter 180ms ease;
+}
+button:hover .pilot-cover,
+button:focus-visible .pilot-cover {
+  filter: brightness(1.1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pilot-cover { transition: none; }
+}

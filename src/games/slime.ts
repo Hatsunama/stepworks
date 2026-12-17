@@ -1,43 +1,9 @@
 // Fluids floor / Fluids wall / Stomp Derby
 import type { Game, GameMeta } from "./types.ts";
+import { createSlimeFallArt, createDerbyArt } from "../art/slimeWall.ts";
+import { createSlimeRiverArt } from "../art/slimeRiver.ts";
 import { Fluid } from "../engine/fluid.ts";
-import { palette, fillBg, disc, clamp } from "../engine/draw.ts";
-
-function drawFluid(
-  ctx: CanvasRenderingContext2D,
-  fluid: Fluid,
-  w: number,
-  h: number,
-  off: HTMLCanvasElement,
-  slimeColor: boolean,
-): void {
-  const oc = off.getContext("2d");
-  if (!oc) return;
-  const fw = fluid.w;
-  const fh = fluid.h;
-  const img = oc.createImageData(fw, fh);
-  const data = img.data;
-  for (let y = 0; y < fh; y++) {
-    for (let x = 0; x < fw; x++) {
-      const d = fluid.dens[y * fw + x];
-      const i = (y * fw + x) * 4;
-      const a = clamp(d, 0, 1);
-      if (slimeColor) {
-        data[i] = Math.floor(120 + a * 80);
-        data[i + 1] = Math.floor(180 + a * 60);
-        data[i + 2] = Math.floor(60 + a * 40);
-      } else {
-        data[i] = Math.floor(40 + a * 100);
-        data[i + 1] = Math.floor(90 + a * 120);
-        data[i + 2] = Math.floor(100 + a * 80);
-      }
-      data[i + 3] = Math.floor(a * 220);
-    }
-  }
-  oc.putImageData(img, 0, 0);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(off, 0, 0, fw, fh, 0, 0, w, h);
-}
+import { clamp } from "../engine/draw.ts";
 
 const riverMeta: GameMeta = {
   id: "slime-river",
@@ -53,16 +19,14 @@ export function createSlimeRiver(): Game {
   let w = 0;
   let h = 0;
   let fluid: Fluid | null = null;
-  let off: HTMLCanvasElement | null = null;
+  let drawArt: ReturnType<typeof createSlimeRiverArt> | null = null;
 
   function layout(nw: number, nh: number): void {
     w = nw;
     h = nh;
     fluid = new Fluid(80, Math.max(40, Math.floor((nh / nw) * 80)));
     fluid.fill(1);
-    off = document.createElement("canvas");
-    off.width = fluid.w;
-    off.height = fluid.h;
+    drawArt = createSlimeRiverArt(w, h, fluid.w, fluid.h);
   }
 
   return {
@@ -80,20 +44,13 @@ export function createSlimeRiver(): Game {
         const ny = b.y / h;
         const vx = b.vx * 0.05;
         const vy = b.vy * 0.05;
-        fluid.splat(nx, ny, vx, vy, -0.8);
+        const rate = dt * 60;
+        fluid.splat(nx, ny, vx * rate, vy * rate, -0.8 * rate);
       }
       fluid.step(dt, { refill: 1.2, decay: 1.1 });
     },
-    draw(ctx) {
-      if (!fluid || !off) return;
-      fillBg(ctx, w, h, palette.moss);
-      for (let i = 0; i < 20; i++) {
-        ctx.globalAlpha = 0.2;
-        ctx.fillStyle = palette.soot;
-        ctx.fillRect((i % 5) * (w / 5), Math.floor(i / 5) * (h / 5), w / 5 - 2, h / 5 - 2);
-      }
-      ctx.globalAlpha = 1;
-      drawFluid(ctx, fluid, w, h, off, true);
+    draw(ctx, frame) {
+      if (fluid) drawArt?.(ctx, fluid, frame.time);
     },
     hud() {
       return "goo parting";
@@ -115,7 +72,7 @@ export function createSlimeFall(): Game {
   let w = 0;
   let h = 0;
   let fluid: Fluid | null = null;
-  let off: HTMLCanvasElement | null = null;
+  let art: ReturnType<typeof createSlimeFallArt> | null = null;
   let feedAcc = 0;
 
   function layout(nw: number, nh: number): void {
@@ -123,9 +80,7 @@ export function createSlimeFall(): Game {
     h = nh;
     fluid = new Fluid(64, 72);
     fluid.fill(0.2);
-    off = document.createElement("canvas");
-    off.width = fluid.w;
-    off.height = fluid.h;
+    art = createSlimeFallArt(w, h, fluid.w, fluid.h);
     feedAcc = 0;
   }
 
@@ -148,14 +103,13 @@ export function createSlimeFall(): Game {
         }
       }
       for (const b of frame.motion.blobs) {
-        fluid.splat(b.x / w, b.y / h, b.vx * 0.08, 0, 0.4);
+        const rate = dt * 60;
+        fluid.splat(b.x / w, b.y / h, b.vx * 0.08 * rate, 0, 0.4 * rate);
       }
       fluid.step(dt, { gravity: 90, decay: 0.9, refill: 0.3 });
     },
-    draw(ctx) {
-      if (!fluid || !off) return;
-      fillBg(ctx, w, h, palette.ink);
-      drawFluid(ctx, fluid, w, h, off, true);
+    draw(ctx, frame) {
+      if (fluid) art?.(ctx, fluid, frame.time);
     },
     hud() {
       return "sheet smear";
@@ -183,6 +137,7 @@ const derbyMeta: GameMeta = {
 };
 
 export function createDerby(): Game {
+  const art = createDerbyArt();
   let w = 0;
   let h = 0;
   let cars: Car[] = [];
@@ -242,30 +197,8 @@ export function createDerby(): Game {
         }
       }
     },
-    draw(ctx) {
-      fillBg(ctx, w, h, palette.soot);
-      const laneH = h / (lanes + 1);
-      for (let l = 0; l < lanes; l++) {
-        const y = laneH * (l + 1);
-        ctx.strokeStyle = palette.moss;
-        ctx.setLineDash([8, 8]);
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      for (const c of cars) {
-        const y = laneH * (c.lane + 1);
-        ctx.save();
-        ctx.translate(c.x, y);
-        if (c.flipped) ctx.rotate(Math.PI / 2);
-        ctx.fillStyle = c.hue > 0.5 ? palette.copper : palette.pond;
-        ctx.fillRect(-18, -10, 36, 20);
-        disc(ctx, -12, 12, 4, palette.ink);
-        disc(ctx, 12, 12, 4, palette.ink);
-        ctx.restore();
-      }
+    draw(ctx, frame) {
+      art(ctx, w, h, cars, frame.time);
     },
     hud() {
       return `stomps ${score}`;

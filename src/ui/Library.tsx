@@ -13,6 +13,10 @@ import {
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
+const pilotCovers: Partial<Record<string, string>> = Object.fromEntries(
+  catalog.map(meta => [meta.id, '/art/catalog/' + meta.id + '.webp']),
+)
+
 type SurfaceFilter = 'all' | GameMeta['surface']
 type GroupFilter = 'all' | GameMeta['group']
 
@@ -76,7 +80,19 @@ export function Library({ onPlay }: LibraryProps) {
                 className="h-full w-full rounded-xl text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => onPlay(meta.id)}
               >
-                <Card className="h-full border-border/80 bg-card/90">
+                <Card className={pilotCovers[meta.id] ? 'pilot-game-card h-full border-border/80 bg-card/90' : 'h-full border-border/80 bg-card/90'}>
+                  {pilotCovers[meta.id] ? (
+                    <img
+                      data-pilot-cover={meta.id}
+                      className="pilot-cover"
+                      src={pilotCovers[meta.id]}
+                      alt=""
+                      width={960}
+                      height={540}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : null}
                   <CardHeader className="gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <CardTitle className="font-heading text-xl">
@@ -86,11 +102,7 @@ export function Library({ onPlay }: LibraryProps) {
                         {meta.surface}
                       </Badge>
                       <Badge variant="outline" className="capitalize">
-                        {meta.group === 'mechanic'
-                          ? 'mechanic'
-                          : meta.group === 'slime'
-                            ? 'slime'
-                            : 'original'}
+                        {meta.group === 'sports' ? 'POV sports' : meta.group}
                       </Badge>
                     </div>
                     <CardDescription>{meta.blurb}</CardDescription>
@@ -171,6 +183,7 @@ function SessionFilters({
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
           <span className="text-sm text-muted-foreground">Group</span>
           <ToggleGroup
+            className="flex-wrap"
             type="single"
             value={group}
             onValueChange={(value) => {
@@ -181,6 +194,9 @@ function SessionFilters({
           >
             <ToggleGroupItem value="all" aria-label="All groups">
               All
+            </ToggleGroupItem>
+            <ToggleGroupItem value="sports" aria-label="POV sports">
+              POV sports
             </ToggleGroupItem>
             <ToggleGroupItem value="mechanic" aria-label="Mechanics">
               Mechanics

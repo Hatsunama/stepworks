@@ -1,6 +1,7 @@
 // Fog Reveal
 import type { Frame, Game, GameMeta } from "./types.ts";
-import { paintRoom, clamp } from "../engine/draw.ts";
+import { clamp } from "../engine/draw.ts";
+import { createRevealArt } from "../art/revealIllustrations.ts";
 
 function makeReveal(
   m: GameMeta,
@@ -12,7 +13,7 @@ function makeReveal(
   let cols = 0;
   let rows = 0;
   let mask: Float32Array | null = null;
-  let room: HTMLCanvasElement | null = null;
+  const paint = createRevealArt(frost);
 
   function layout(nw: number, nh: number): void {
     w = nw;
@@ -21,11 +22,6 @@ function makeReveal(
     rows = Math.max(6, Math.floor(h / 28));
     mask = new Float32Array(cols * rows);
     mask.fill(1);
-    room = document.createElement("canvas");
-    room.width = w;
-    room.height = h;
-    const rc = room.getContext("2d");
-    if (rc) paintRoom(rc, w, h, frost ? 88 : 42);
   }
 
   function blobErase(frame: Frame): void {
@@ -45,7 +41,7 @@ function makeReveal(
           if (dist > rad) continue;
           const i = gy * cols + gx;
           const cut = 1 - dist / (rad + 0.5);
-          mask[i] = clamp(mask[i] - cut * 0.35, 0, 1);
+          mask[i] = clamp(mask[i] - cut * 0.35 * Math.min(frame.dt, 0.05) * 60, 0, 1);
         }
       }
     }
@@ -68,21 +64,8 @@ function makeReveal(
         mask[i] = clamp(mask[i] + healRate * dt, 0, 1);
       }
     },
-    draw(ctx) {
-      if (!room || !mask) return;
-      ctx.drawImage(room, 0, 0);
-      const cellW = w / cols;
-      const cellH = h / rows;
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          const a = mask[y * cols + x];
-          if (a < 0.02) continue;
-          ctx.fillStyle = frost
-            ? `rgba(232,248,255,${a * 0.92})`
-            : `rgba(18,12,8,${a * 0.94})`;
-          ctx.fillRect(x * cellW, y * cellH, cellW + 1, cellH + 1);
-        }
-      }
+    draw(ctx, frame) {
+      if (mask) paint(ctx, w, h, cols, rows, mask, frame.time);
     },
     hud() {
       if (!mask) return "";
